@@ -1,0 +1,507 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { ChevronLeft, ChevronRight, X, Coffee, Calendar as CalendarIcon, Save, Trash2, Heart, Star, ShoppingBag, CreditCard, Sparkles, Target, GlassWater } from 'lucide-react';
+
+// Firebase configuration from environment
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'drink-tracker-2026';
+
+const ICE_OPTIONS = ['正常', '少冰', '微冰', '去冰', '常溫', '溫'];
+const SUGAR_OPTIONS = ['全糖', '少糖', '半糖', '微糖', '一分糖', '無糖'];
+
+const ENCOURAGEMENTS = [
+  "超棒的！這禮拜你的意志力跟鑽石一樣堅硬喔！💎",
+  "身體正在感謝你少喝了這麼多糖，繼續保持！✨",
+  "你離健康又更近一步了，你是自己的小英雄！🦸‍♀️",
+  "省下的奶茶錢可以去吃更好吃的東西，太會生活了！🍱",
+  "這週的表現簡直是戒手搖界的模範生！🏆",
+  "你的皮膚一定在偷偷變好，感覺都在發光呢！🌟",
+  "控制住慾望的你，真的超級迷人！🥰",
+  "今天的你比昨天的你更輕盈了喔！🍃",
+  "再堅持一下，週末的小獎勵（非飲料）在等著你！🎁",
+  "你這週對糖分的抗拒力，簡集是滿分！💯",
+  "戒掉的是糖，得到的是一輩子的健康！💪",
+  "哇！你正在創造屬於自己的健康紀錄呢！🌈",
+  "你的自律讓今天的你閃閃發光！✨",
+  "少喝這一口，換來的是更棒的精神與活力！⚡"
+];
+
+const App = () => {
+  const [user, setUser] = useState(null);
+  const [currentDate, setCurrentDate] = useState(new Date(2026, 0, 1));
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [drinkData, setDrinkData] = useState({});
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [randomQuote, setRandomQuote] = useState("");
+
+  // 加載與微萌體風格接近的圓潤字體 (M PLUS Rounded 1c)
+  useEffect(() => {
+    const link = document.createElement('link');
+    link.href = 'https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700&family=Noto+Sans+TC:wght@700&display=swap';
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+    setRandomQuote(ENCOURAGEMENTS[Math.floor(Math.random() * ENCOURAGEMENTS.length)]);
+  }, []);
+
+  // Firebase Auth
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (error) {
+        console.error("Auth error:", error);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      if (u) setLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Firestore Data Listener
+  useEffect(() => {
+    if (!user) return;
+    const drinksCol = collection(db, 'artifacts', appId, 'users', user.uid, 'drinks');
+    const unsubscribe = onSnapshot(drinksCol, (snapshot) => {
+      const data = {};
+      snapshot.forEach((doc) => {
+        data[doc.id] = doc.data();
+      });
+      setDrinkData(data);
+    }, (error) => console.error("Firestore error:", error));
+    return () => unsubscribe();
+  }, [user]);
+
+  // Calendar Helpers
+  const daysInMonth = (year, month) => new Date(year, month + 1, 0).getDate();
+  const firstDayOfMonth = (year, month) => new Date(year, month, 1).getDay();
+  const monthYearString = currentDate.toLocaleString('zh-TW', { month: 'long', year: 'numeric' });
+  
+  const calendarDays = useMemo(() => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth();
+    const totalDays = daysInMonth(year, month);
+    const startDay = firstDayOfMonth(year, month);
+    const days = [];
+    for (let i = 0; i < startDay; i++) days.push(null);
+    for (let i = 1; i <= totalDays; i++) days.push(new Date(year, month, i));
+    return days;
+  }, [currentDate]);
+
+  const navigateMonth = (direction) => {
+    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + direction, 1));
+  };
+
+  const formatDateKey = (date) => {
+    if (!date) return '';
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
+
+  const handleDateClick = (date) => {
+    if (!date) return;
+    setSelectedDate(date);
+    setIsModalOpen(true);
+    // 每次打開日期都隨機更新一句鼓勵
+    setRandomQuote(ENCOURAGEMENTS[Math.floor(Math.random() * ENCOURAGEMENTS.length)]);
+  };
+
+  const saveEntry = async (dateKey, data) => {
+    if (!user) return;
+    const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'drinks', dateKey);
+    await setDoc(docRef, data);
+    setIsModalOpen(false);
+  };
+
+  const deleteEntry = async (dateKey) => {
+    if (!user) return;
+    const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'drinks', dateKey);
+    await setDoc(docRef, { cup1: null, cup2: null });
+    setIsModalOpen(false);
+  };
+
+  // Advanced Stats Calculation
+  const stats = useMemo(() => {
+    let totalSpentAllTime = 0;
+    let totalSpentMonthly = 0;
+    let totalDrinksMonthly = 0;
+    let weeklyDrinkCount = 0;
+    const shopCounts = {};
+    const itemCounts = {};
+    
+    // 計算本週起始日 (週日)
+    const now = new Date();
+    const startOfWeek = new Date(now);
+    startOfWeek.setDate(now.getDate() - now.getDay());
+    startOfWeek.setHours(0,0,0,0);
+
+    const yearMonth = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`;
+    
+    Object.keys(drinkData).forEach(key => {
+      const day = drinkData[key];
+      const entryDate = new Date(key);
+      const processCup = (cup) => {
+        if (!cup || (!cup.shop && !cup.item)) return;
+        const price = Number(cup.price) || 0;
+        totalSpentAllTime += price;
+        
+        if (key.startsWith(yearMonth)) {
+          totalSpentMonthly += price;
+          totalDrinksMonthly += 1;
+        }
+        if (entryDate >= startOfWeek) {
+          weeklyDrinkCount += 1;
+        }
+        if (cup.shop) shopCounts[cup.shop] = (shopCounts[cup.shop] || 0) + 1;
+        if (cup.item) itemCounts[cup.item] = (itemCounts[cup.item] || 0) + 1;
+      };
+      processCup(day.cup1);
+      processCup(day.cup2);
+    });
+
+    const getTop = (obj) => {
+      const entries = Object.entries(obj);
+      if (entries.length === 0) return '尚未有資料';
+      return entries.sort((a, b) => b[1] - a[1])[0][0];
+    };
+
+    return {
+      totalSpentAllTime,
+      totalSpentMonthly,
+      totalDrinksMonthly,
+      weeklyDrinkCount,
+      mostFrequentShop: getTop(shopCounts),
+      mostFrequentItem: getTop(itemCounts)
+    };
+  }, [drinkData, currentDate]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-[#f0f9ff] font-['M_PLUS_Rounded_1c']">
+        <div className="flex flex-col items-center gap-4 animate-pulse">
+          <Coffee className="w-12 h-12 text-cyan-500" />
+          <div className="text-cyan-600 font-bold text-2xl">糖分逃跑中...</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-[#f0f9ff] via-[#e0f2fe] to-[#dbeafe] text-[#475569] font-['M_PLUS_Rounded_1c'] font-bold pb-12 overflow-x-hidden">
+      <style>{`
+        body { font-family: 'M PLUS Rounded 1c', 'Noto Sans TC', sans-serif; font-weight: 700; }
+        .moe-title { font-size: 3rem; letter-spacing: -1.5px; }
+        .moe-card { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(12px); border: 2.5px solid white; border-radius: 2.5rem; box-shadow: 0 10px 40px rgba(59, 130, 246, 0.05); }
+        .moe-btn { transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        .moe-btn:active { transform: scale(0.92); }
+        .custom-scrollbar::-webkit-scrollbar { width: 8px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #bae6fd; border-radius: 20px; }
+      `}</style>
+
+      {/* Top Banner Accent */}
+      <div className="bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-400 h-2 w-full"></div>
+
+      {/* Header Section */}
+      <header className="pt-16 pb-8 px-6 text-center">
+        <div className="inline-flex items-center gap-2 text-cyan-500 mb-3">
+          <Sparkles className="w-5 h-5 animate-spin-slow" />
+          <span className="text-xs tracking-[0.3em] uppercase font-black">Healthy Choice 2026</span>
+          <Sparkles className="w-5 h-5 animate-spin-slow" />
+        </div>
+        <h1 className="moe-title text-transparent bg-clip-text bg-gradient-to-b from-cyan-500 to-blue-600 mb-8 drop-shadow-sm">
+          我要戒手搖！
+        </h1>
+
+        {/* Weekly Progress Bar Card */}
+        <div className="max-w-md mx-auto mb-12 moe-card p-6 border-cyan-100 bg-white/95 relative overflow-hidden">
+          <div className="absolute top-0 right-0 p-4 opacity-10">
+            <Target className="w-20 h-20 text-cyan-500" />
+          </div>
+          <div className="flex justify-between items-end mb-4 px-2">
+            <div className="text-left">
+              <span className="text-[10px] text-cyan-400 uppercase font-black tracking-widest">Weekly Challenge</span>
+              <h3 className="text-xl text-cyan-600 flex items-center gap-2">
+                本週進度：{stats.weeklyDrinkCount} / 3 杯
+              </h3>
+            </div>
+            <div className={`text-xs font-black px-4 py-1.5 rounded-full shadow-sm transition-colors ${stats.weeklyDrinkCount <= 3 ? 'bg-emerald-100 text-emerald-500' : 'bg-rose-100 text-rose-500 animate-bounce'}`}>
+              {stats.weeklyDrinkCount <= 3 ? '挑戰進行中' : '這週喝多囉'}
+            </div>
+          </div>
+          
+          <div className="w-full h-4 bg-slate-100 rounded-full overflow-hidden mb-5 border-2 border-white shadow-inner">
+            <div 
+              className={`h-full transition-all duration-1000 ease-out ${stats.weeklyDrinkCount <= 2 ? 'bg-cyan-400' : stats.weeklyDrinkCount === 3 ? 'bg-amber-400' : 'bg-rose-400'}`}
+              style={{ width: `${Math.min((stats.weeklyDrinkCount / 3) * 100, 100)}%` }}
+            ></div>
+          </div>
+
+          {stats.weeklyDrinkCount <= 3 && (
+            <div className="bg-cyan-50/60 p-4 rounded-2xl border border-cyan-100 text-cyan-700 text-sm leading-relaxed animate-in fade-in zoom-in duration-500">
+              ✨ {randomQuote}
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-4">
+        {/* Statistics Grid */}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-10">
+          <CompactStat icon={<CreditCard className="w-5 h-5" />} label="本月開銷" value={`$${stats.totalSpentMonthly}`} theme="bg-cyan-100 text-cyan-600" />
+          <CompactStat icon={<GlassWater className="w-5 h-5" />} label="本月杯數" value={`${stats.totalDrinksMonthly} 杯`} theme="bg-emerald-100 text-emerald-600" />
+          <CompactStat icon={<Star className="w-5 h-5" />} label="總計花費" value={`$${stats.totalSpentAllTime}`} theme="bg-indigo-100 text-indigo-600" />
+          <CompactStat icon={<ShoppingBag className="w-5 h-5" />} label="最常光顧" value={stats.mostFrequentShop} theme="bg-blue-100 text-blue-600" />
+          <CompactStat icon={<Heart className="w-5 h-5" />} label="最愛點它" value={stats.mostFrequentItem} theme="bg-pink-100 text-pink-500" />
+        </div>
+
+        {/* Calendar View Card */}
+        <div className="moe-card p-8 md:p-12 mb-10">
+          <div className="flex items-center justify-between mb-10">
+            <button onClick={() => navigateMonth(-1)} className="moe-btn p-4 bg-white text-cyan-400 rounded-3xl border border-cyan-50 shadow-sm hover:shadow-md active:bg-cyan-50">
+              <ChevronLeft className="w-6 h-6" />
+            </button>
+            <div className="text-center">
+              <h2 className="text-3xl font-bold text-cyan-700 tracking-tight">{monthYearString}</h2>
+            </div>
+            <button onClick={() => navigateMonth(1)} className="moe-btn p-4 bg-white text-cyan-400 rounded-3xl border border-cyan-50 shadow-sm hover:shadow-md active:bg-cyan-50">
+              <ChevronRight className="w-6 h-6" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 gap-4 sm:gap-6">
+            {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(d => (
+              <div key={d} className="text-center text-xs font-black text-cyan-200 uppercase tracking-[0.2em] mb-4">{d}</div>
+            ))}
+            {calendarDays.map((date, idx) => {
+              const dateKey = formatDateKey(date);
+              const data = drinkData[dateKey];
+              const drinkCount = (data?.cup1 ? 1 : 0) + (data?.cup2 ? 1 : 0);
+              const isToday = date && new Date().toDateString() === date.toDateString();
+
+              return (
+                <button
+                  key={idx}
+                  disabled={!date}
+                  onClick={() => handleDateClick(date)}
+                  className={`
+                    aspect-square rounded-[1.8rem] flex flex-col items-center justify-center relative transition-all moe-btn border-2
+                    ${!date ? 'bg-transparent border-transparent invisible' : 'bg-white border-transparent hover:border-cyan-200 hover:shadow-xl hover:-translate-y-1 shadow-sm'}
+                    ${isToday ? 'border-cyan-500 bg-cyan-50/20' : ''}
+                    ${drinkCount > 0 ? 'bg-gradient-to-br from-white to-cyan-50 border-cyan-100' : ''}
+                  `}
+                >
+                  {date && (
+                    <>
+                      <span className={`text-base ${[0, 6].includes(date.getDay()) ? 'text-rose-300' : 'text-slate-400'}`}>
+                        {date.getDate()}
+                      </span>
+                      {drinkCount > 0 && (
+                        <div className="mt-2 flex gap-1.5">
+                          {[...Array(drinkCount)].map((_, i) => (
+                            <div key={i} className="w-2.5 h-2.5 rounded-full bg-cyan-400 border-2 border-white shadow-sm animate-bounce" style={{ animationDelay: `${i * 0.2}s` }}></div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="text-center text-cyan-300/60 text-sm tracking-widest italic mb-10">
+          ✿ 每一次忍住誘惑，都是對自己最好的投資 ✿
+        </div>
+      </main>
+
+      {/* Entry Modal */}
+      {isModalOpen && selectedDate && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-blue-900/15 backdrop-blur-md">
+          <div className="bg-white w-full max-w-xl rounded-t-[3.5rem] sm:rounded-[4rem] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col border border-white">
+            <div className="px-10 pt-10 pb-4 flex justify-between items-center bg-gradient-to-b from-cyan-50/50 to-transparent">
+              <div className="bg-cyan-100 px-6 py-2.5 rounded-full shadow-sm">
+                <h3 className="text-2xl font-bold text-cyan-600 flex items-center gap-2">
+                  <CalendarIcon className="w-6 h-6" />
+                  {selectedDate.toLocaleDateString('zh-TW', { month: 'long', day: 'numeric' })} 的記錄
+                </h3>
+              </div>
+              <button onClick={() => setIsModalOpen(false)} className="moe-btn p-3 hover:bg-slate-100 rounded-full transition-colors">
+                <X className="w-7 h-7 text-cyan-200" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-10 py-6 space-y-12 pb-24 custom-scrollbar">
+              <DrinkForm 
+                label="🥤 第一杯記錄" 
+                initialData={drinkData[formatDateKey(selectedDate)]?.cup1} 
+                onSave={(data) => {
+                  const current = drinkData[formatDateKey(selectedDate)] || {};
+                  saveEntry(formatDateKey(selectedDate), { ...current, cup1: data });
+                }}
+              />
+              <div className="border-t-2 border-dashed border-cyan-50 pt-12">
+                <DrinkForm 
+                  label="🥤 第二杯記錄" 
+                  initialData={drinkData[formatDateKey(selectedDate)]?.cup2} 
+                  onSave={(data) => {
+                    const current = drinkData[formatDateKey(selectedDate)] || {};
+                    saveEntry(formatDateKey(selectedDate), { ...current, cup2: data });
+                  }}
+                />
+              </div>
+            </div>
+            
+            <div className="p-6 bg-slate-50 flex justify-center border-t border-slate-100">
+              <button 
+                onClick={() => deleteEntry(formatDateKey(selectedDate))}
+                className="text-slate-300 hover:text-rose-400 transition-colors flex items-center gap-2 text-sm font-black tracking-widest uppercase moe-btn"
+              >
+                <Trash2 className="w-4 h-4" /> 移除今日全部數據
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const CompactStat = ({ icon, label, value, theme }) => (
+  <div className="bg-white/90 p-4 rounded-[2.2rem] shadow-sm border border-white flex flex-col items-center gap-2 group hover:-translate-y-2 transition-all duration-300 moe-btn">
+    <div className={`p-3 rounded-2xl ${theme} shadow-inner group-hover:rotate-12 transition-transform`}>{icon}</div>
+    <div className="text-[10px] font-black text-slate-300 uppercase tracking-widest text-center">{label}</div>
+    <div className={`text-sm font-black truncate w-full ${theme.split(' ')[1]} text-center`}>
+      {value}
+    </div>
+  </div>
+);
+
+const DrinkForm = ({ label, initialData, onSave }) => {
+  const [formData, setFormData] = useState(initialData || {
+    shop: '', item: '', price: '', ice: '微冰', sugar: '微糖'
+  });
+  const [isEditing, setIsEditing] = useState(!initialData || (!initialData.shop && !initialData.item));
+
+  if (!isEditing && initialData) {
+    return (
+      <div className="relative p-8 rounded-[2.8rem] bg-gradient-to-br from-white to-blue-50 border-2 border-white shadow-sm ring-1 ring-cyan-50 group">
+        <div className="flex justify-between items-center mb-6">
+          <span className="bg-cyan-500 text-white text-[10px] px-4 py-1.5 rounded-full font-black uppercase tracking-[0.2em] shadow-md shadow-cyan-100">{label}</span>
+          <button onClick={() => setIsEditing(true)} className="text-cyan-400 text-xs font-black hover:text-cyan-600 hover:underline transition-all">重新編輯</button>
+        </div>
+        <div className="grid grid-cols-2 gap-y-6">
+          <div className="col-span-2">
+            <div className="text-[10px] text-slate-300 font-black mb-1 uppercase tracking-widest">店家與品項</div>
+            <div className="text-2xl font-bold text-slate-600">
+              {initialData.shop || '某家店'} / {initialData.item || '未命名飲品'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] text-slate-300 font-black mb-1 uppercase tracking-widest">消費</div>
+            <div className="text-2xl text-cyan-500 font-black tracking-tight">${initialData.price || 0}</div>
+          </div>
+          <div className="text-right">
+            <div className="text-[10px] text-slate-300 font-black mb-1 uppercase tracking-widest">調整細節</div>
+            <div className="text-base text-slate-500 font-bold">{initialData.ice} · {initialData.sugar}</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); onSave(formData); setIsEditing(false); }} className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div className="flex items-center gap-4 mb-2">
+        <div className="h-[2px] flex-1 bg-gradient-to-r from-transparent to-cyan-100"></div>
+        <span className="text-[11px] font-black text-cyan-300 tracking-[0.5em] uppercase">{label}</span>
+        <div className="h-[2px] flex-1 bg-gradient-to-l from-transparent to-cyan-100"></div>
+      </div>
+      
+      <div className="grid grid-cols-2 gap-5">
+        <div className="col-span-1">
+          <label className="text-[11px] font-black text-slate-400 block mb-2 ml-3 uppercase tracking-widest">飲料店名</label>
+          <input 
+            type="text" 
+            placeholder="例如：麻古"
+            className="w-full px-6 py-4 bg-slate-50 rounded-2xl border-2 border-transparent focus:bg-white focus:border-cyan-200 outline-none transition-all text-sm font-bold shadow-inner"
+            value={formData.shop}
+            onChange={e => setFormData({...formData, shop: e.target.value})}
+          />
+        </div>
+        <div className="col-span-1">
+          <label className="text-[11px] font-black text-slate-400 block mb-2 ml-3 uppercase tracking-widest">單杯價格</label>
+          <input 
+            type="number" 
+            placeholder="金額"
+            className="w-full px-6 py-4 bg-slate-50 rounded-2xl border-2 border-transparent focus:bg-white focus:border-cyan-200 outline-none transition-all text-sm font-bold shadow-inner"
+            value={formData.price}
+            onChange={e => setFormData({...formData, price: e.target.value})}
+          />
+        </div>
+        <div className="col-span-2">
+          <label className="text-[11px] font-black text-slate-400 block mb-2 ml-3 uppercase tracking-widest">飲品名稱</label>
+          <input 
+            type="text" 
+            placeholder="今天喝了什麼療癒的？"
+            className="w-full px-6 py-4 bg-slate-50 rounded-2xl border-2 border-transparent focus:bg-white focus:border-cyan-200 outline-none transition-all text-sm font-bold shadow-inner"
+            value={formData.item}
+            onChange={e => setFormData({...formData, item: e.target.value})}
+          />
+        </div>
+      </div>
+
+      <div>
+        <label className="text-[11px] font-black text-slate-400 block mb-4 ml-3 uppercase tracking-[0.2em]">Ice Level 冰塊調整</label>
+        <div className="grid grid-cols-3 gap-3">
+          {ICE_OPTIONS.map(opt => (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => setFormData({...formData, ice: opt})}
+              className={`py-3.5 text-xs rounded-2xl transition-all font-black moe-btn border-2 ${formData.ice === opt ? 'bg-cyan-500 text-white border-cyan-500 shadow-lg shadow-cyan-100' : 'bg-slate-50 text-slate-400 border-transparent hover:bg-white hover:border-cyan-50 hover:shadow-sm'}`}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <label className="text-[11px] font-black text-slate-400 block mb-4 ml-3 uppercase tracking-[0.2em]">Sugar Level 甜度調整</label>
+        <div className="grid grid-cols-3 gap-3">
+          {SUGAR_OPTIONS.map(opt => (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => setFormData({...formData, sugar: opt})}
+              className={`py-3.5 text-xs rounded-2xl transition-all font-black moe-btn border-2 ${formData.sugar === opt ? 'bg-indigo-500 text-white border-indigo-500 shadow-lg shadow-indigo-100' : 'bg-slate-50 text-slate-400 border-transparent hover:bg-white hover:border-indigo-50 hover:shadow-sm'}`}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <button 
+        type="submit" 
+        className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 text-white py-5 rounded-[2rem] font-black flex items-center justify-center gap-3 hover:shadow-2xl hover:-translate-y-1 active:scale-95 transition-all moe-btn text-xl shadow-xl shadow-cyan-100 mt-4"
+      >
+        <Save className="w-6 h-6" /> 記錄到日記本
+      </button>
+    </form>
+  );
+};
+
+export default App;
